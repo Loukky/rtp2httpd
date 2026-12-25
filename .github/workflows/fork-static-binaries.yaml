@@ -1,0 +1,69 @@
+name: Fork Static Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to upload binaries to
+        required: true
+        default: v3.18.0-fix.4
+
+jobs:
+  linux-static-bin:
+    name: Linux binary ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - armv7-unknown-linux-musleabihf
+          - armv7-unknown-linux-musleabi
+          - arm-unknown-linux-musleabihf
+          - arm-unknown-linux-musleabi
+          - mipsel-unknown-linux-musl
+          - mips-unknown-linux-musl
+          - mips64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential wget xz-utils
+
+      - name: Set release version
+        run: |
+          RELEASE_TAG="${{ inputs.release_tag }}"
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Build static binary
+        env:
+          TOOLCHAIN_PREFIX: ${{ matrix.arch }}
+        run: ./scripts/build-static.sh
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARCH="${{ matrix.arch }}"
+          if [[ "$ARCH" == arm* ]]; then
+            BASE_ARCH="${ARCH%%-*}"
+            if [[ "$ARCH" == *"eabihf"* ]]; then
+              ARCH_SHORT="${BASE_ARCH}-eabihf"
+            elif [[ "$ARCH" == *"eabi"* ]]; then
+              ARCH_SHORT="${BASE_ARCH}-eabi"
+            else
+              ARCH_SHORT="$BASE_ARCH"
+            fi
+          else
+            ARCH_SHORT="${ARCH%%-*}"
+          fi
+          BINARY_PATH="build-${ARCH}-static/dist/usr/bin/rtp2httpd"
+          OUTPUT_NAME="rtp2httpd-${RELEASE_VERSION}-${ARCH_SHORT}"
+          cp "$BINARY_PATH" "$OUTPUT_NAME"
+          file "$OUTPUT_NAME"
+          gh release upload --repo "${{ github.repository }}" "${{ inputs.release_tag }}" "$OUTPUT_NAME" --clobber
